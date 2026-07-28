@@ -19,6 +19,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: pip install -e .[test]
-      # All tests run on synthetic fixtures. No network, no market data.
+      # Synthetic fixtures plus the bundled public index-fact tables.
+      # No network, no market data.
       - name: Test
         run: pytest -q

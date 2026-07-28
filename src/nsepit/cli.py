@@ -9,7 +9,7 @@ import sys
 
 import pandas as pd
 
-from . import bhavcopy, integrity, membership, universe
+from . import bhavcopy, bias, integrity, membership, prices, strategies, universe
 
 
 def _cmd_crawl(args):
@@ -43,14 +43,37 @@ def _cmd_universe(args):
 
 
 def _cmd_membership(args):
-    if args.constituents and args.changes:
+    end = args.end
+    if end is not None:
+        try:
+            end_ts = pd.Timestamp(end)
+        except (ValueError, TypeError):
+            print(f"REFUSED: unparseable --end {end!r}")
+            return 2
+    if bool(args.constituents) != bool(args.changes):
+        print("REFUSED: pass both --constituents and --changes, or neither")
+        return 2
+    if args.constituents:
         cons, chg = membership.load_tables(args.constituents, args.changes)
-    else:
+    elif args.fetch:
         print(f"fetching tables from {membership.NIFTY50_WIKI_URL} ...")
         cons, chg = membership.fetch_wikipedia_tables()
+    else:
+        cons, chg = membership.load_bundled_tables()
+        snapshot_ts = pd.Timestamp(membership.BUNDLED_SNAPSHOT_END)
+        if end is None:
+            end = membership.BUNDLED_SNAPSHOT_END
+        elif end_ts > snapshot_ts:
+            print(f"REFUSED: bundled snapshot ends {membership.BUNDLED_SNAPSHOT_END}; "
+                  f"pass --fetch (or your own CSVs) to build through {end}")
+            return 2
+        print(f"using bundled snapshot (through {membership.BUNDLED_SNAPSHOT_END}); "
+              f"--fetch pulls the live tables")
+    if end is None:
+        end = str(dt.date.today())
     try:
         res = membership.build_membership(
-            cons, chg, start=args.start, end=args.end,
+            cons, chg, start=args.start, end=end,
             index_size=args.index_size,
             spot_checks=membership.NIFTY50_SPOT_CHECKS if args.index_size == 50 else ())
     except membership.InvariantError as e:
@@ -65,6 +88,63 @@ def _cmd_membership(args):
           f"{res.monthend_mask.shape[1]} symbols; "
           f"{res.spot_checks_passed} spot checks passed")
     print(f"-> {mask_fp}\n-> {spells_fp}")
+    return 0
+
+
+def _cmd_prices(args):
+    big = bhavcopy.build_long(args.raw, cache_path=args.cache)
+    index_close = None
+    if args.index_csv:
+        idx = pd.read_csv(args.index_csv, index_col=0, parse_dates=True)
+        index_close = idx["Close"] if "Close" in idx.columns else idx.iloc[:, 0]
+    closes, events = prices.closes_from_long(
+        big, adjust=not args.no_adjust, index_close=index_close)
+    closes.to_csv(args.out)
+    print(f"close panel -> {args.out}")
+    if not args.no_adjust:
+        events_out = args.events_out or f"{args.out}.events.csv"
+        events.to_csv(events_out, index=False)
+        print(f"snapped events -> {events_out}")
+        if index_close is None:
+            print("note: no --index-csv, so the calm-index guard was unarmed "
+                  "for small-ratio candidates")
+    return 0
+
+
+def _read_panel(path):
+    df = pd.read_csv(path, index_col=0, parse_dates=True)
+    return df.apply(pd.to_numeric, errors="coerce")
+
+
+def _cmd_bias(args):
+    px = _read_panel(args.prices)
+    mask_raw = pd.read_csv(args.membership, index_col=0, parse_dates=True)
+    # refuse rather than guess: astype(bool) would turn a blank cell into a
+    # member, the anti-conservative direction for a bias measurement
+    if mask_raw.isna().any().any() or \
+            not mask_raw.isin([True, False, 0, 1]).all().all():
+        print("REFUSED: membership mask has missing or non-boolean cells; "
+              "a blank would silently count as a member")
+        return 2
+    mask = mask_raw.astype(bool)
+    volumes = _read_panel(args.volumes) if args.volumes else None
+    strats = {
+        "Equal weight": strategies.equal_weight(),
+        f"Momentum 12-1 top{args.k}": strategies.momentum_topk(k=args.k),
+        f"Random top{args.k}": strategies.random_topk(k=args.k),
+    }
+    report = bias.measure_bias(px, mask, strats, eval_start=args.eval_start,
+                               volumes=volumes)
+    print("Survivorship bias, measured (pit minus retro, same panel, "
+          "same engine):\n")
+    print(bias.format_report(report))
+    if args.baseline:
+        base = bias.random_baseline(px, mask, eval_start=args.eval_start,
+                                    k=args.k, n_seeds=args.baseline)
+        print(f"\nrandom top-{args.k} baseline ({args.baseline} seeds): "
+              f"CAGR median {base['CAGR'].median():.1%} "
+              f"[{base['CAGR'].quantile(0.05):.1%} .. "
+              f"{base['CAGR'].quantile(0.95):.1%}]")
     return 0
 
 
@@ -113,14 +193,46 @@ def main(argv=None):
     c.set_defaults(fn=_cmd_universe)
 
     c = sub.add_parser("membership",
-                       help="reconstruct point-in-time index membership")
+                       help="reconstruct point-in-time index membership "
+                            "(bundled snapshot by default)")
     c.add_argument("--out-dir", required=True)
+    c.add_argument("--fetch", action="store_true",
+                   help="fetch live tables from Wikipedia instead of the "
+                        "bundled snapshot")
     c.add_argument("--constituents", help="saved constituents CSV (offline)")
     c.add_argument("--changes", help="saved changes CSV (offline)")
     c.add_argument("--start", default="2009-09-30")
-    c.add_argument("--end", default=str(dt.date.today()))
+    c.add_argument("--end", help="last month-end (default: snapshot end, "
+                                 "or today with --fetch)")
     c.add_argument("--index-size", type=int, default=50)
     c.set_defaults(fn=_cmd_membership)
+
+    c = sub.add_parser("prices",
+                       help="build a survivorship-free close panel from the "
+                            "long-table cache")
+    c.add_argument("--raw", required=True)
+    c.add_argument("--cache", required=True)
+    c.add_argument("--out", required=True, help="CSV path for the close panel")
+    c.add_argument("--events-out", help="CSV path for snapped CA events "
+                                        "(default: <out>.events.csv)")
+    c.add_argument("--no-adjust", action="store_true",
+                   help="raw closes, no corporate-action snapping")
+    c.add_argument("--index-csv", help="index close CSV (Date,Close) to arm "
+                                       "the calm-index guard")
+    c.set_defaults(fn=_cmd_prices)
+
+    c = sub.add_parser("bias",
+                       help="measure survivorship bias of the toy strategies "
+                            "on your panel")
+    c.add_argument("--prices", required=True, help="close panel CSV (date x symbol)")
+    c.add_argument("--membership", required=True,
+                   help="month-end membership mask CSV")
+    c.add_argument("--eval-start", required=True)
+    c.add_argument("--volumes", help="volume panel CSV (date x symbol)")
+    c.add_argument("--k", type=int, default=10)
+    c.add_argument("--baseline", type=int, default=0, metavar="N",
+                   help="also run an N-seed random baseline on the pit universe")
+    c.set_defaults(fn=_cmd_bias)
 
     c = sub.add_parser("verify", help="integrity-audit a directory of price CSVs")
     c.add_argument("--dir", required=True)

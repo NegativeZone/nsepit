@@ -27,6 +27,14 @@ import pandas as pd
 
 NIFTY50_WIKI_URL = "https://en.wikipedia.org/wiki/NIFTY_50"
 
+# The package bundles a snapshot of the constituent and changes tables
+# (facts about a public index, derived from the Wikipedia page above,
+# CC BY-SA) so the reconstruction works offline out of the box. Spot
+# checks pin the snapshot through 2026-05-31; the end date below is the
+# last month-end the snapshot's tables cover. For anything later, refresh
+# via fetch_wikipedia_tables or your own CSVs.
+BUNDLED_SNAPSHOT_END = "2026-06-30"
+
 # Entity aliases: map every historical name to ONE canonical name before any
 # set arithmetic. Critical for renamed companies that appear in the changes
 # table under different names.
@@ -268,6 +276,21 @@ def load_tables(constituents_csv, changes_csv):
     cons = pd.read_csv(constituents_csv)
     chg = pd.read_csv(changes_csv)
     return _pick_tables([cons, chg])
+
+
+def load_bundled_tables():
+    """The bundled NIFTY 50 snapshot (see :data:`BUNDLED_SNAPSHOT_END`).
+
+    Works offline. Do not reconstruct membership past the snapshot date
+    with these tables: changes after it are simply absent, and the count
+    invariant cannot notice a change that is not in the table.
+    """
+    from importlib.resources import files
+
+    d = files("nsepit") / "data"
+    return load_tables(
+        io.StringIO((d / "nifty50_constituents.csv").read_text(encoding="utf-8")),
+        io.StringIO((d / "nifty50_changes.csv").read_text(encoding="utf-8")))
 
 
 def membership_at(date, current, changes):

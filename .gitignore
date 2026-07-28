@@ -1,6 +1,7 @@
 # Never commit market data. NSE restricts redistribution; downloaded files
-# stay on your machine.
-data/
+# stay on your machine. (Root data/ only: src/nsepit/data/ holds bundled
+# public index-fact tables, no prices.)
+/data/
 *.csv.zip
 *.pkl
 

@@ -1,7 +1,56 @@
+import datetime as dt
+
 import numpy as np
 import pandas as pd
+import pytest
 
 from nsepit.cli import main
+from conftest import write_old_zip
+
+
+@pytest.fixture
+def market_csvs(tmp_path, market):
+    px = tmp_path / "closes.csv"
+    mask = tmp_path / "mask.csv"
+    market["prices"].to_csv(px)
+    market["membership"].to_csv(mask)
+    return str(px), str(mask)
+
+
+def test_bias_command_prints_deltas(market_csvs, capsys):
+    px, mask = market_csvs
+    rc = main(["bias", "--prices", px, "--membership", mask,
+               "--eval-start", "2019-07-31", "--k", "2", "--baseline", "3"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "bias" in out and "Equal weight" in out and "baseline" in out
+
+
+def test_bias_command_refuses_mask_with_blank_cells(market_csvs, tmp_path):
+    px, mask = market_csvs
+    bad = tmp_path / "bad_mask.csv"
+    with open(mask) as f:
+        text = f.read().replace("True", "", 1)      # blank out one cell
+    bad.write_text(text)
+    rc = main(["bias", "--prices", px, "--membership", str(bad),
+               "--eval-start", "2019-07-31", "--k", "2"])
+    assert rc == 2
+
+
+def test_prices_command_writes_panel_and_events(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for i, day in enumerate([1, 2, 3]):
+        write_old_zip(raw, dt.date(2015, 6, day), [
+            ("ALPHA", "EQ", 100 + i, 101 + i, 99 + i, 100 + i, 100,
+             1000, 100000, "INE0TEST0001")])
+    out = tmp_path / "closes.csv"
+    rc = main(["prices", "--raw", str(raw), "--cache", str(tmp_path / "c.pkl"),
+               "--out", str(out)])
+    assert rc == 0
+    panel = pd.read_csv(out, index_col=0, parse_dates=True)
+    assert list(panel.columns) == ["ALPHA"] and len(panel) == 3
+    assert (tmp_path / "closes.csv.events.csv").exists()
 
 
 def test_verify_exit_codes(tmp_path):

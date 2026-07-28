@@ -170,7 +170,7 @@ def _accept(g, fc, fo, distressed, idx_move):
     return (ec <= 0.035 and eo <= 0.035 and not distressed and abs(idx_move) <= 0.035)
 
 
-def snap_series(close, open_=None, index_returns=None):
+def snap_series(close, open_=None, index_returns=None, max_gap_days=7):
     """Detect and undo clean-ratio corporate actions in a raw price series.
 
     Returns ``(adjusted_close, events)`` where events is a list of
@@ -179,8 +179,15 @@ def snap_series(close, open_=None, index_returns=None):
     are judged as if the index were calm. Pass ``open_`` for the two-leg
     test; without it the close leg stands in for both (weaker, still bounded
     by the trailing-tape and grid conditions).
+
+    A candidate whose previous print is more than ``max_gap_days`` calendar
+    days back is never snapped: a relisting after a suspension can land
+    near a clean ratio, and a repriced relisting is not a corporate action
+    this heuristic can verify. The break stays in the series for the review
+    scans to flag. ``max_gap_days=None`` disables the guard.
     """
     close = close.dropna()
+    gap_days = close.index.to_series().diff().dt.days
     prev = close.shift(1)
     f_c = prev / close
     if open_ is not None:
@@ -193,6 +200,8 @@ def snap_series(close, open_=None, index_returns=None):
     events = []
     cand = f_c[(f_c >= THRESH) | (f_c <= 1 / THRESH)].dropna()
     for d, fc in cand.items():
+        if max_gap_days is not None and gap_days.get(d, 1) > max_gap_days:
+            continue
         fo = f_o.get(d, np.nan)
         if not np.isfinite(fo) or fo <= 0:
             fo = fc                       # bad/missing open: close leg only

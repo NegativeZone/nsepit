@@ -75,6 +75,22 @@ def test_snapper_refuses_crash_with_normal_open():
     assert adj.pct_change().abs().max() > 0.3   # the crash stays a real move
 
 
+def test_snapper_refuses_clean_ratio_after_trading_gap():
+    # a relisting after a suspension can land exactly on a clean ratio;
+    # that is a repricing, not a corporate action, and must not snap
+    cal = list(pd.bdate_range("2020-01-01", periods=15)) + \
+          list(pd.bdate_range("2020-08-03", periods=15))
+    close = pd.Series([200.0] * 15 + [100.0] * 15, index=pd.DatetimeIndex(cal))
+    adj, events = it.snap_series(close, open_=close)
+    assert events == []
+    assert adj.iloc[0] == 200.0                      # history not rewritten
+    # same ratio with no gap does snap
+    tight = pd.Series([200.0] * 15 + [100.0] * 15,
+                      index=pd.bdate_range("2020-01-01", periods=30))
+    _, events = it.snap_series(tight, open_=tight)
+    assert len(events) == 1
+
+
 def test_snapper_small_factor_needs_calm_tape():
     cal = pd.bdate_range("2020-01-01", periods=120)
     idx_ret = pd.Series(0.0, index=cal)
