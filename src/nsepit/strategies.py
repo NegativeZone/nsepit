@@ -20,9 +20,7 @@ from .engine import all_eligible_selector, topk_selector
 
 def equal_weight():
     """Hold every eligible name, equal-weighted, rebalanced monthly."""
-    def build(prices, elig):
-        return all_eligible_selector(elig)
-    return build
+    return lambda prices, elig: all_eligible_selector(elig)
 
 
 def momentum_topk(k=10, skip=21, lookback=252):

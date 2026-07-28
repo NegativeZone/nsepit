@@ -42,8 +42,8 @@ class IntegrityError(RuntimeError):
 
 # ---------------------------------------------------------------- frame audit
 
-def check_frame(df, *, extreme=0.22, severe=0.40):
-    """Audit one OHLCV frame (datetime index). Returns a dict of findings.
+def check_frame(df, *, extreme=0.22):
+    """Audit one OHLC frame (datetime index). Returns a dict of findings.
 
     ``clean`` is True only when there are no duplicate dates, the index is
     monotonic, and there are no NaN closes, non-positive closes, or OHLC
@@ -73,10 +73,8 @@ def check_frame(df, *, extreme=0.22, severe=0.40):
         "monotonic": bool(dates.is_monotonic_increasing),
         "nan_close": int(c.isna().sum()),
         "nonpos_close": int((c <= 0).sum()),
-        "zero_vol_bars": int((df["Volume"] == 0).sum()) if "Volume" in df else 0,
         "ohlc_viol": ohlc_viol,
         "n_extreme": int((ret.abs() > extreme).sum()),
-        "n_severe": int((ret.abs() > severe).sum()),
         "biggest_move": biggest,
         "extremes": [{"date": str(d.date()), "move": round(float(r), 4)}
                      for d, r in ret[ret.abs() > extreme].items()],
@@ -100,7 +98,10 @@ def load_price_csv(path):
 
 
 def check_directory(path, **kwargs):
-    """Run :func:`check_frame` over every ``*.csv`` in a directory."""
+    """Run :func:`check_frame` over every ``*.csv`` in a directory.
+
+    ``kwargs`` go straight to :func:`check_frame` (i.e. ``extreme``).
+    """
     out = []
     for fp in sorted(glob.glob(os.path.join(path, "*.csv"))):
         name = os.path.basename(fp)[:-4]
@@ -315,18 +316,3 @@ def ground_truth_test(raw_close, trusted_close, *, raw_open=None,
     if raise_on_fail and (n_tested == 0 or rate < min_rate):
         raise IntegrityError(f"snapper failed ground truth: {report}")
     return report
-
-
-def apply_repairs(df, repairs):
-    """Apply manual corporate-action repairs to an OHLC frame.
-
-    ``repairs`` is ``[(cutoff_date, factor), ...]``: each factor multiplies
-    all OHLC rows strictly BEFORE its cutoff. This is the mechanism for the
-    handful of actions a vendor handles wrongly and a human has verified;
-    the table itself is yours to maintain. Mutates and returns ``df``.
-    """
-    cols = [c for c in ["Open", "High", "Low", "Close"] if c in df.columns]
-    for cutoff, factor in repairs:
-        before = df.index < pd.Timestamp(cutoff)
-        df.loc[before, cols] = df.loc[before, cols] * factor
-    return df

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import logging
 import os
 import sys
 
@@ -71,11 +72,12 @@ def _cmd_membership(args):
               f"--fetch pulls the live tables")
     if end is None:
         end = str(dt.date.today())
+    spot_checks = (membership.NIFTY50_SPOT_CHECKS if args.index_size == 50
+                   else ())
     try:
         res = membership.build_membership(
             cons, chg, start=args.start, end=end,
-            index_size=args.index_size,
-            spot_checks=membership.NIFTY50_SPOT_CHECKS if args.index_size == 50 else ())
+            index_size=args.index_size, spot_checks=spot_checks)
     except membership.InvariantError as e:
         print(f"REFUSED: {e}")
         return 2
@@ -86,7 +88,7 @@ def _cmd_membership(args):
     res.spells.to_csv(spells_fp, index=False)
     print(f"{res.monthend_mask.shape[0]} month-ends x "
           f"{res.monthend_mask.shape[1]} symbols; "
-          f"{res.spot_checks_passed} spot checks passed")
+          f"{len(spot_checks)} spot checks passed")
     print(f"-> {mask_fp}\n-> {spells_fp}")
     return 0
 
@@ -239,6 +241,10 @@ def main(argv=None):
     c.set_defaults(fn=_cmd_verify)
 
     args = p.parse_args(argv)
+    # stdout, not logging's stderr default: progress belongs in the same
+    # stream as the results, so `nsepit parse ... > run.log` keeps both
+    logging.basicConfig(level=logging.INFO, format="%(message)s",
+                        stream=sys.stdout)
     return args.fn(args)
 
 

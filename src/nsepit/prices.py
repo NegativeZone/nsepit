@@ -14,11 +14,15 @@ exactly the gaps the snapper refuses to touch.
 """
 from __future__ import annotations
 
+import logging
+
 import pandas as pd
 
 from .integrity import snap_series
 
 EVENT_COLUMNS = ["symbol", "date", "observed", "snapped"]
+
+log = logging.getLogger(__name__)
 
 
 def _pivot(long_df, value):
@@ -27,8 +31,12 @@ def _pivot(long_df, value):
 
 
 def volumes_from_long(long_df, *, renames=None):
-    """Date x symbol traded-quantity frame from the long table. ``renames``
-    as in :func:`closes_from_long`."""
+    """Date x symbol traded-quantity frame from the long table.
+
+    ``renames`` as in :func:`closes_from_long`, and pass the SAME map: a
+    volume panel that is not column-aligned with its close panel silently
+    truncates history in :func:`nsepit.bias.daily_eligibility`.
+    """
     vols = _pivot(long_df, "vol")
     return _apply_renames(vols, renames) if renames else vols
 
@@ -54,8 +62,7 @@ def _apply_renames(frame, renames):
     return frame
 
 
-def closes_from_long(long_df, *, adjust=True, index_close=None, renames=None,
-                     log=print):
+def closes_from_long(long_df, *, adjust=True, index_close=None, renames=None):
     """Date x symbol close frame from the long table.
 
     With ``adjust=True`` (default) each symbol's series goes through the
@@ -76,7 +83,9 @@ def closes_from_long(long_df, *, adjust=True, index_close=None, renames=None,
     Returns ``(closes, events)`` where events is one row per snapped
     corporate action (symbol, date, observed factor, snapped factor). Keep
     the events frame with your panel: it is the record of every price your
-    pipeline changed.
+    pipeline changed. The returned frame is the record; the one-line summary
+    goes to this module's logger at INFO, which a library caller sees only
+    after ``logging.basicConfig(level="INFO")``.
     """
     raw_c = _pivot(long_df, "close")
     if renames:
@@ -100,6 +109,6 @@ def closes_from_long(long_df, *, adjust=True, index_close=None, renames=None,
         events += [(sym, d.date(), obs, g) for d, obs, g in ev]
     closes = pd.DataFrame(out).reindex(raw_c.index)
     events = pd.DataFrame(events, columns=EVENT_COLUMNS)
-    log(f"{closes.shape[1]} symbols; {len(events)} corporate-action "
-        f"event(s) snapped")
+    log.info("%d symbols; %d corporate-action event(s) snapped",
+             closes.shape[1], len(events))
     return closes, events

@@ -18,6 +18,7 @@ for the redistribution note.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import os
 import re
 import time
@@ -30,13 +31,16 @@ UDIFF_FROM = dt.date(2024, 7, 1)  # NSE's UDiFF cutover was 2024-07-08
 OLD_RE = re.compile(r"^cm(\d{2})([A-Z]{3})(\d{4})bhav\.csv\.zip$")
 NEW_RE = re.compile(r"^BhavCopy_NSE_CM_0_0_0_(\d{8})_F_0000\.csv\.zip$")
 
-# Long-table column order produced by parse_file / build_long.
-LONG_COLUMNS = ["sym", "open", "high", "low", "close", "prevclose", "vol", "val", "isin"]
+log = logging.getLogger(__name__)
 
 
 def default_session():
     """A requests session with the headers NSE's archive host expects."""
-    import requests
+    try:
+        import requests
+    except ImportError as e:                                  # pragma: no cover
+        raise ImportError("downloading needs requests: "
+                          "pip install 'nsepit[net]'") from e
 
     s = requests.Session()
     s.headers.update({
@@ -102,7 +106,7 @@ def _get(session, url, path, retries=3):
 
 
 def download(raw_dir, start=None, end=None, *, session=None, delay=0.35,
-             include_weekends=False, log=print):
+             include_weekends=False):
     """Fetch every weekday's bhavcopy from ``start`` through ``end``.
 
     * ``start`` defaults to the day after the last file already in ``raw_dir``
@@ -160,7 +164,7 @@ def download(raw_dir, start=None, end=None, *, session=None, delay=0.35,
                 if delay:
                     time.sleep(delay)
         d += dt.timedelta(days=1)
-    log(f"crawl {start} -> {end}: {counts}")
+    log.info("crawl %s -> %s: %s", start, end, counts)
     counts["failures"] = failures
     return counts
 
@@ -168,8 +172,9 @@ def download(raw_dir, start=None, end=None, *, session=None, delay=0.35,
 def parse_file(path):
     """Parse one bhavcopy zip (either vintage) into a normalized frame.
 
-    Keeps EQ-series equities only. Columns: :data:`LONG_COLUMNS`. ``val`` is
-    total traded value in rupees, the input to trailing-liquidity ranking.
+    Keeps EQ-series equities only. Columns: sym, open, high, low, close,
+    prevclose, vol, val, isin. ``val`` is total traded value in rupees, the
+    input to trailing-liquidity ranking.
     """
     if os.path.basename(path).startswith("cm"):
         want = {"SYMBOL", "SERIES", "OPEN", "HIGH", "LOW", "CLOSE",
@@ -194,7 +199,7 @@ def parse_file(path):
                          "isin": d["ISIN"].values})
 
 
-def _parse_files(raw_dir, files, log=print):
+def _parse_files(raw_dir, files):
     t0 = time.time()
     frames = []
     for i, (d, f) in enumerate(files):
@@ -202,20 +207,22 @@ def _parse_files(raw_dir, files, log=print):
         t["date"] = pd.Timestamp(d)
         frames.append(t)
         if (i + 1) % 800 == 0:
-            log(f"  {i + 1}/{len(files)}  ({time.time() - t0:.0f}s)")
+            log.info("  %d/%d  (%.0fs)", i + 1, len(files), time.time() - t0)
     big = pd.concat(frames, ignore_index=True)
     for c in ["open", "high", "low", "close", "prevclose", "vol", "val"]:
         big[c] = pd.to_numeric(big[c], errors="coerce").astype("float32")
     big["isin"] = big["isin"].astype("category")
     big = big.dropna(subset=["close"])
-    log(f"parsed {len(big):,} rows from {len(files)} files in {time.time() - t0:.0f}s")
+    log.info("parsed %s rows from %d files in %.0fs",
+             f"{len(big):,}", len(files), time.time() - t0)
     return big
 
 
-def build_long(raw_dir, cache_path=None, *, log=print):
+def build_long(raw_dir, cache_path=None):
     """Parse every bhavcopy in ``raw_dir`` into one long table.
 
-    Columns: date + :data:`LONG_COLUMNS`, one row per (date, symbol).
+    Columns: date + the :func:`parse_file` columns, one row per
+    (date, symbol).
     With ``cache_path`` set, the full parse happens once; later calls extend
     the cached table with only the files newer than its last date (the
     periodic-refresh path). ~17 years of files is a few minutes of parsing,
@@ -225,13 +232,17 @@ def build_long(raw_dir, cache_path=None, *, log=print):
     or before the cache's last date is not picked up (a warning is emitted
     when this is detected). Delete the cache and rebuild after backfilling
     holes.
+
+    Progress goes to this module's logger at INFO, so a library caller sees
+    nothing until it configures logging (``logging.basicConfig(level="INFO")``).
+    The CLI does that for you.
     """
     files = sorted((fd, f) for f in os.listdir(raw_dir)
                    if (fd := file_date(f)) is not None)
     if not files:
         raise ValueError(f"no bhavcopy files found in {raw_dir}")
     if cache_path and os.path.exists(cache_path):
-        log(f"loading cache {cache_path} ...")
+        log.info("loading cache %s ...", cache_path)
         big = pd.read_pickle(cache_path)
         last = big["date"].max()
         cached_dates = set(big["date"].unique())
@@ -247,14 +258,15 @@ def build_long(raw_dir, cache_path=None, *, log=print):
         new = [(d, f) for d, f in files if pd.Timestamp(d) > last]
         if not new:
             return big
-        log(f"extending cache past {last.date()} with {len(new)} new files ...")
-        add = _parse_files(raw_dir, new, log=log)
+        log.info("extending cache past %s with %d new files ...",
+                 last.date(), len(new))
+        add = _parse_files(raw_dir, new)
         big = pd.concat([big[add.columns], add], ignore_index=True)
         big["isin"] = big["isin"].astype("category")
     else:
-        big = _parse_files(raw_dir, files, log=log)
+        big = _parse_files(raw_dir, files)
     big["sym"] = big["sym"].astype("category")
     if cache_path:
         big.to_pickle(cache_path)
-        log(f"cache -> {cache_path} ({len(big):,} rows)")
+        log.info("cache -> %s (%s rows)", cache_path, f"{len(big):,}")
     return big

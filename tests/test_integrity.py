@@ -179,11 +179,3 @@ def test_ground_truth_thin_overlap_counts_against_rate():
     assert rep["rate"] == 0.5
     with pytest.raises(it.IntegrityError):
         it.ground_truth_test(raw, trusted)
-
-
-def test_apply_repairs():
-    df = ohlcv(pd.Series(100.0, index=pd.bdate_range("2020-01-01", periods=10)))
-    cutoff = df.index[5]
-    it.apply_repairs(df, [(cutoff, 0.5)])
-    assert (df["Close"].iloc[:5] == 50.0).all()
-    assert (df["Close"].iloc[5:] == 100.0).all()

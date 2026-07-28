@@ -28,6 +28,8 @@ from .universe import liquidity_universe, universe_summary
 
 __version__ = "0.1.0"
 
+# Also the re-export marker: without it every import above reads as an
+# unused import to linters, and `from nsepit import *` leaks the submodules.
 __all__ = [
     "ALIASES", "BUNDLED_SNAPSHOT_END", "NAME2SYM", "NIFTY50_SPOT_CHECKS",
     "IntegrityError", "InvariantError", "MembershipResult",

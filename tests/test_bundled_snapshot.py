@@ -14,7 +14,14 @@ def test_bundled_snapshot_passes_all_invariants_and_spot_checks():
                               spot_checks=ms.NIFTY50_SPOT_CHECKS)
     mask = res.monthend_mask
     assert (mask.sum(axis=1) == 50).all()
-    assert res.spot_checks_passed == len(ms.NIFTY50_SPOT_CHECKS) == 20
+    assert len(ms.NIFTY50_SPOT_CHECKS) == 20
+    # and the checks really gate the build rather than being accepted:
+    # invert any one of them and the same tables must be refused
+    d, name, expect = ms.NIFTY50_SPOT_CHECKS[0]
+    with pytest.raises(ms.InvariantError, match="spot checks failed"):
+        ms.build_membership(cons, chg, start="2009-09-30",
+                            end=ms.BUNDLED_SNAPSHOT_END, index_size=50,
+                            spot_checks=[(d, name, not expect)])
     # a few well-known spells surface as symbols
     assert bool(mask.loc[pd.Timestamp("2012-06-29"):"2012-07-01", "RANBAXY"].any())
     assert not mask["RANBAXY"].iloc[-1]

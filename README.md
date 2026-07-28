@@ -23,9 +23,10 @@ Methodology background: [the write-up this code was extracted from](https://nega
 current NIFTY 50 constituents, walk the dated replacement history backwards,
 undo each change. Renames and mergers are resolved through an alias table
 before any set arithmetic, so Sesa Goa and Vedanta count as one company, not
-two. The build refuses to emit output unless its invariants hold: exactly 50
-members at every month-end, no duplicate symbols, every name mapped to a
-traded symbol. Twenty hard-coded spot checks against known index events sit
+two. The build refuses to emit output unless its invariants hold: a changes
+table carrying the columns it claims to, exactly 50 members at every
+month-end, no duplicate symbols, every name mapped to a traded symbol.
+Twenty hard-coded spot checks against known index events sit
 on top. Any failure raises; there is no partial output. A snapshot of the
 constituent and changes tables ships in the package, so this works offline
 out of the box (and the invariants run against the real tables in CI).
@@ -112,9 +113,15 @@ Measure bias on synthetic data first (no downloads, runs in seconds):
 python examples/survivorship_bias_demo.py
 ```
 
-Real data. Fetch the bhavcopy archive from NSE (one file per trading day,
-about 4,300 files since 2009; the first crawl takes a while at a polite
-request rate):
+Real data. Fetching from NSE (or `membership --fetch`) needs the `net`
+extra; nothing else in the package does:
+
+```bash
+pip install -e ".[net]"
+```
+
+Fetch the bhavcopy archive from NSE (one file per trading day, about 4,300
+files since 2009; the first crawl takes a while at a polite request rate):
 
 ```bash
 nsepit crawl --out data/bhavcopy_raw --start 2009-01-01
@@ -168,9 +175,9 @@ This package ships no market data, and that is deliberate.
   snapshot ships in the package so membership reconstruction works offline;
   the spot checks pin it through 2026-05-31, and the build refuses to
   reconstruct past the snapshot's end (2026-06-30) rather than silently
-  missing later changes. `--fetch` pulls the live tables; when Wikipedia's layout drifts
-  and the fetcher breaks, save the two tables as CSVs and use the offline
-  path.
+  missing later changes. `--fetch` pulls the live tables (needs the `net`
+  extra); when Wikipedia's layout drifts and the fetcher breaks, save the two
+  tables as CSVs and use the offline path.
 
 ## What it deliberately does not do
 

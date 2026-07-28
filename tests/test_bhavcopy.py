@@ -56,17 +56,17 @@ def test_build_long_and_cache_extension(tmp_path):
     write_new_zip(raw, dt.date(2024, 7, 8), [
         ("ALPHA", "EQ", "STK", 104, 106, 103, 105, 104, 1100, 115500, "INE0TEST0001")])
     cache = str(tmp_path / "long.pkl")
-    big = bhavcopy.build_long(str(raw), cache_path=cache, log=lambda *a: None)
+    big = bhavcopy.build_long(str(raw), cache_path=cache)
     assert len(big) == 2
     assert big["close"].dtype == "float32"
 
     write_new_zip(raw, dt.date(2024, 7, 9), [
         ("ALPHA", "EQ", "STK", 105, 107, 104, 106, 105, 1200, 127200, "INE0TEST0001")])
-    big2 = bhavcopy.build_long(str(raw), cache_path=cache, log=lambda *a: None)
+    big2 = bhavcopy.build_long(str(raw), cache_path=cache)
     assert len(big2) == 3
     assert big2["date"].max() == pd.Timestamp("2024-07-09")
     # unchanged archive: cache returned as-is
-    big3 = bhavcopy.build_long(str(raw), cache_path=cache, log=lambda *a: None)
+    big3 = bhavcopy.build_long(str(raw), cache_path=cache)
     assert len(big3) == 3
 
 
@@ -104,17 +104,17 @@ def test_download_ok_holiday_fail_have(tmp_path, monkeypatch):
         new0708: FakeResponse(200, GOOD_ZIP),
     })
     counts = bhavcopy.download(out, dt.date(2024, 6, 24), dt.date(2024, 6, 26),
-                               session=session, delay=0, log=lambda *a: None)
+                               session=session, delay=0)
     assert counts["ok"] == 1 and counts["holiday"] == 1 and counts["fail"] == 1
     assert counts["failures"] == ["2024-06-26"]
 
     # UDiFF era goes straight to the new URL, and resumability skips
     # the already-downloaded file
     counts = bhavcopy.download(out, dt.date(2024, 7, 8), dt.date(2024, 7, 8),
-                               session=session, delay=0, log=lambda *a: None)
+                               session=session, delay=0)
     assert counts["ok"] == 1
     counts = bhavcopy.download(out, dt.date(2024, 7, 8), dt.date(2024, 7, 8),
-                               session=session, delay=0, log=lambda *a: None)
+                               session=session, delay=0)
     assert counts["have"] == 1
     assert bhavcopy.last_on_disk(out) == dt.date(2024, 7, 8)
 
@@ -126,8 +126,7 @@ def test_download_legacy_404_falls_back_to_udiff_name(tmp_path, monkeypatch):
     d = dt.date(2024, 6, 28)
     (old_fn, old_url), (new_fn, new_url) = bhavcopy.paths_for(d)
     session = FakeSession({new_url: FakeResponse(200, GOOD_ZIP)})   # old 404s
-    counts = bhavcopy.download(str(tmp_path), d, d, session=session, delay=0,
-                               log=lambda *a: None)
+    counts = bhavcopy.download(str(tmp_path), d, d, session=session, delay=0)
     assert counts["ok"] == 1
     assert os.path.exists(os.path.join(tmp_path, new_fn))
     assert old_url in session.calls and new_url in session.calls
@@ -139,13 +138,13 @@ def test_build_long_warns_on_backfilled_hole(tmp_path, monkeypatch):
     write_new_zip(raw, dt.date(2024, 7, 8), [
         ("ALPHA", "EQ", "STK", 104, 106, 103, 105, 104, 1100, 115500, "INE0TEST0001")])
     cache = str(tmp_path / "long.pkl")
-    bhavcopy.build_long(str(raw), cache_path=cache, log=lambda *a: None)
+    bhavcopy.build_long(str(raw), cache_path=cache)
     # backfill an older date after the cache exists: forward-only extension
     # cannot pick it up and must say so
     write_new_zip(raw, dt.date(2024, 7, 5), [
         ("ALPHA", "EQ", "STK", 100, 101, 99, 100, 99, 1000, 100000, "INE0TEST0001")])
     with pytest.warns(UserWarning, match="missing from the cache"):
-        big = bhavcopy.build_long(str(raw), cache_path=cache, log=lambda *a: None)
+        big = bhavcopy.build_long(str(raw), cache_path=cache)
     assert len(big) == 1                     # hole really is not merged
 
 
@@ -154,8 +153,7 @@ def test_download_rejects_non_zip_content(tmp_path, monkeypatch):
     d = dt.date(2024, 7, 10)
     (_, _), (_, new_url) = bhavcopy.paths_for(d)
     session = FakeSession({new_url: FakeResponse(200, b"<html>blocked</html>")})
-    counts = bhavcopy.download(str(tmp_path), d, d, session=session, delay=0,
-                               log=lambda *a: None)
+    counts = bhavcopy.download(str(tmp_path), d, d, session=session, delay=0)
     assert counts["fail"] == 1
     assert os.listdir(tmp_path) == []
 

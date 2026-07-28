@@ -6,9 +6,10 @@ with each change dated after ``d`` reversed. Company identities are
 normalized through an alias table before any set arithmetic, so a renamed
 company (Sesa Goa becoming Vedanta, say) cannot double-count.
 
-The build refuses to emit output unless its invariants hold: exactly
-``index_size`` members at every month-end, no duplicate symbols after
-name-to-symbol mapping, every name mapped to a traded symbol. On top of the
+The build refuses to emit output unless its invariants hold: a changes
+table carrying the columns it claims to, exactly ``index_size`` members at
+every month-end, no duplicate symbols after name-to-symbol mapping, every
+name mapped to a traded symbol. On top of the
 invariants sit hard-coded spot checks against known index events; see
 :data:`NIFTY50_SPOT_CHECKS`. Any failure raises :class:`InvariantError`.
 
@@ -43,9 +44,15 @@ ALIASES = {
     "Jaiprakash Associates": "JP Associates",
 }
 
-# Canonical company name -> NSE symbol. Current constituents are mapped from
-# the constituents table's own Symbol column; this dict covers ex-members
-# that can appear in any reconstructed membership set from 2009 on.
+# Canonical company name -> NSE symbol. Ex-members MUST be here: they are
+# gone from the constituents table and nothing else can map them.
+#
+# Current constituents are listed too, and look redundant because
+# build_membership overrides them from the constituents table's own Symbol
+# column. They are not: the moment a name exits, it leaves that table and
+# falls through to this dict. Pre-staging every current member is what lets
+# fetch_wikipedia_tables survive the next index reshuffle without a source
+# edit. Delete them and the next --fetch refuses with "unmapped names".
 NAME2SYM = {
     "Suzlon": "SUZLON",
     "Reliance Capital": "RELCAPITAL",
@@ -123,7 +130,6 @@ NAME2SYM = {
     "IndusInd": "INDUSINDBK",
     "Tech Mahindra": "TECHM",
     "Tata Consultancy Services": "TCS",
-    "Jaiprakash Associates": "JPASSOCIAT",
     "Eicher Motors": "EICHERMOT",
     "Adani Ports & SEZ": "ADANIPORTS",
     "Bajaj Finance": "BAJFINANCE",
@@ -181,7 +187,6 @@ class MembershipResult:
     monthend_mask: pd.DataFrame   # month-end index x symbol, boolean
     spells: pd.DataFrame          # symbol, first_monthend, gone_by
     name2sym: dict                # resolved name -> symbol map actually used
-    spot_checks_passed: int
 
 
 def normalize(name, aliases=None):
@@ -192,14 +197,13 @@ def normalize(name, aliases=None):
 
 
 def _canonical_changes(changes, aliases):
-    """Normalize a changes table to columns excluded/included/date/reason."""
+    """Normalize a changes table's excluded/included/date columns."""
     chg = changes.copy()
-    if not {"excluded", "included", "date"}.issubset(chg.columns):
-        # positional fallback: excluded, included, date[, reason[, ref]]
-        cols = ["excluded", "included", "date", "reason", "ref"][: len(chg.columns)]
-        chg.columns = cols + list(chg.columns[len(cols):])
-    if "reason" not in chg.columns:
-        chg["reason"] = ""
+    missing = {"excluded", "included", "date"} - set(chg.columns)
+    if missing:
+        # refuse rather than guess by position: a mis-assigned column would
+        # move membership boundaries without tripping the count invariant
+        raise InvariantError(f"changes table missing column(s): {sorted(missing)}")
     if not pd.api.types.is_datetime64_any_dtype(chg["date"]):
         raw = chg["date"].map(lambda s: re.sub(r"\[.*?\]", "", str(s)).strip())
         # explicit formats only: a lenient parser would silently mis-date
@@ -248,26 +252,35 @@ def _pick_tables(tables):
         "included": chg[_find(chg, "includ", "add")],
         "date": chg[date_col],
     })
-    reason = _find(chg, "reason")
-    out["reason"] = chg[reason] if reason is not None else ""
     return cons[["Company", "Symbol"]], out
 
 
 def fetch_wikipedia_tables(url=NIFTY50_WIKI_URL, session=None):
     """Fetch (constituents, changes) tables from Wikipedia.
 
+    Needs the ``net`` extra (``pip install 'nsepit[net]'``) for requests and
+    lxml; the bundled snapshot and :func:`load_tables` need neither.
+
     Wikipedia's page layout can drift. If this breaks, save the two tables as
     CSVs yourself and use :func:`load_tables`; the rest of the build is
     identical. Raw column names are handled tolerantly either way.
     """
     if session is None:
-        import requests
+        try:
+            import requests
+        except ImportError as e:                              # pragma: no cover
+            raise ImportError("fetching needs requests: "
+                              "pip install 'nsepit[net]'") from e
 
         session = requests.Session()
         session.headers["User-Agent"] = "nsepit (point-in-time universe builder)"
     r = session.get(url, timeout=30)
     r.raise_for_status()
-    tables = pd.read_html(io.StringIO(r.text))
+    try:
+        tables = pd.read_html(io.StringIO(r.text))
+    except ImportError as e:                                  # pragma: no cover
+        raise ImportError("parsing the page needs lxml: "
+                          "pip install 'nsepit[net]'") from e
     return _pick_tables(tables)
 
 
@@ -316,9 +329,10 @@ def build_membership(constituents, changes, *, start, end, index_size=50,
     month-end x symbol boolean frame and whose ``spells`` lists one row per
     membership spell (symbol, first month-end in, first month-end out).
 
-    Raises :class:`InvariantError` if any month-end has the wrong member
-    count, any name has no symbol mapping, two names collapse to one symbol
-    on the same date, or any spot check disagrees. No partial output.
+    Raises :class:`InvariantError` if ``changes`` lacks an excluded,
+    included or date column, any month-end has the wrong member count, any
+    name has no symbol mapping, two names collapse to one symbol on the same
+    date, or any spot check disagrees. No partial output.
     """
     aliases = ALIASES if aliases is None else aliases
     base = dict(NAME2SYM) if name2sym is None else dict(name2sym)
@@ -392,5 +406,4 @@ def build_membership(constituents, changes, *, start, end, index_size=50,
             spells.append((sym, first.date(), None))
     spells = pd.DataFrame(spells, columns=["symbol", "first_monthend", "gone_by"])
 
-    return MembershipResult(monthend_mask=mask, spells=spells,
-                            name2sym=resolved, spot_checks_passed=len(spot_checks))
+    return MembershipResult(monthend_mask=mask, spells=spells, name2sym=resolved)

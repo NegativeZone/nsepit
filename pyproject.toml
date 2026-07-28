@@ -22,11 +22,12 @@ classifiers = [
 dependencies = [
     "pandas>=2.2",
     "numpy>=1.24",
-    "requests>=2.28",
-    "lxml>=4.9",
 ]
 
 [project.optional-dependencies]
+# Only the network paths need these: `nsepit crawl` and `membership --fetch`.
+# The bundled snapshot, the parsers, and the whole bias harness do not.
+net = ["requests>=2.28", "lxml>=4.9"]
 test = ["pytest>=7"]
 
 [project.scripts]

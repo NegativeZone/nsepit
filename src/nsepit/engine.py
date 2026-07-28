@@ -23,19 +23,13 @@ def month_ends(index):
     return list(index.to_series().groupby(index.to_period("M")).last())
 
 
-def eligibility(prices, min_obs=252):
-    """Tradeable today and enough observed history to compute signals on."""
-    return prices.notna() & (prices.notna().cumsum() >= min_obs)
-
-
-def topk_selector(score_df, elig, k, largest=True):
-    """Selector picking the top (or bottom) k eligible names by score."""
+def topk_selector(score_df, elig, k):
+    """Selector picking the top k eligible names by score."""
     def select(d):
         s = score_df.loc[d].where(elig.loc[d]).dropna()
         if s.empty:
-            return []
-        picks = s.nlargest(k) if largest else s.nsmallest(k)
-        return list(picks.index)
+            return []                # nlargest raises on an empty non-float
+        return list(s.nlargest(k).index)
     return select
 
 
@@ -45,14 +39,14 @@ def all_eligible_selector(elig):
 
 
 def run_portfolio(prices, select, *, eval_start, cost_bps=15.0, rf_annual=0.065,
-                  initial=100000.0, rebalance_once=False, rebal_dates=None):
+                  initial=100000.0, rebalance_once=False):
     """Simulate monthly rotation of ``select`` over a close-price frame.
 
     ``select(decision_date) -> list[str]`` is called at each month-end from
     ``eval_start`` on; the resulting target list is bought at the next
     trading day's close. ``rebalance_once=True`` executes only the decision
     standing at ``eval_start`` and then holds (buy-and-hold of the initial
-    selection). ``rebal_dates`` overrides the month-end schedule.
+    selection).
 
     Returns a metrics dict (CAGR, Vol, Sharpe, MaxDD, TurnoverPY, AvgNames,
     FinalValue) plus ``equity_curve`` and ``final_holdings``. Defaults
@@ -65,7 +59,7 @@ def run_portfolio(prices, select, *, eval_start, cost_bps=15.0, rf_annual=0.065,
     cost = cost_bps / 1e4
     eval_start = pd.Timestamp(eval_start)
 
-    mes = month_ends(cal) if rebal_dates is None else sorted(rebal_dates)
+    mes = month_ends(cal)
     prior = [d for d in mes if d < eval_start]
     decision_set = set() if rebalance_once else {d for d in mes if d >= eval_start}
     pending = select(prior[-1]) if prior else None

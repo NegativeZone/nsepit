@@ -50,7 +50,10 @@ def test_spot_checks_pass_and_fail():
               ("2019-12-31", "A Corp", False),
               ("2022-06-30", "Ancient Corp", False)]   # alias resolves, exited
     res = ms.build_membership(CONS, CHG, spot_checks=checks, **KW)
-    assert res.spot_checks_passed == 3
+    # the checks were evaluated against the emitted mask, not just accepted
+    for d, name, expect in checks:
+        sym = res.name2sym[ms.normalize(name, ALIASES)]
+        assert bool(res.monthend_mask.loc[pd.Timestamp(d), sym]) == expect
 
     with pytest.raises(ms.InvariantError, match="spot checks failed"):
         ms.build_membership(CONS, CHG,
@@ -97,6 +100,14 @@ def test_unparseable_date_refused():
     chg = CHG.copy()
     chg.loc[0, "date"] = "sometime in 2020"
     with pytest.raises(ms.InvariantError, match="unparseable"):
+        ms.build_membership(CONS, chg, **KW)
+
+
+def test_changes_missing_column_refused():
+    # no positional guessing: a frame without the canonical columns must
+    # refuse, not silently read the wrong column as the exit name
+    chg = CHG.rename(columns={"excluded": "out"})
+    with pytest.raises(ms.InvariantError, match="missing column"):
         ms.build_membership(CONS, chg, **KW)
 
 

@@ -21,28 +21,27 @@ def make_long():
 
 
 def test_raw_closes_keep_the_gap():
-    closes, events = closes_from_long(make_long(), adjust=False,
-                                      log=lambda *a: None)
+    closes, events = closes_from_long(make_long(), adjust=False)
     assert events.empty
     assert closes["SPLITCO"].pct_change().abs().max() > 0.4
 
 
 def test_adjusted_closes_snap_the_split_and_log_it():
-    closes, events = closes_from_long(make_long(), log=lambda *a: None)
+    closes, events = closes_from_long(make_long())
     assert closes["SPLITCO"].pct_change().abs().max() < 0.05
     assert closes["PLAINCO"].pct_change().abs().max() < 0.05
     assert len(events) == 1
     ev = events.iloc[0]
     assert ev["symbol"] == "SPLITCO" and ev["snapped"] == 2.0
     # untouched symbol comes through bit-identical
-    raw, _ = closes_from_long(make_long(), adjust=False, log=lambda *a: None)
+    raw, _ = closes_from_long(make_long(), adjust=False)
     pd.testing.assert_series_equal(closes["PLAINCO"], raw["PLAINCO"])
 
 
 def test_all_nan_opens_do_not_crash():
     long_df = make_long()
     long_df.loc[long_df["sym"] == "SPLITCO", "open"] = np.nan
-    closes, events = closes_from_long(long_df, log=lambda *a: None)
+    closes, events = closes_from_long(long_df)
     # snapper falls back to the close leg; the split still snaps
     assert "SPLITCO" in closes.columns
     assert len(events) == 1 and events.iloc[0]["snapped"] == 2.0
@@ -55,8 +54,7 @@ def test_rename_splices_old_ticker_onto_new_symbol():
     early = long_df["date"].isin(cal[:10]) & (long_df["sym"] == "PLAINCO")
     long_df.loc[early, "sym"] = "OLDCO"
     closes, _ = closes_from_long(long_df, adjust=False,
-                                 renames={"OLDCO": "PLAINCO"},
-                                 log=lambda *a: None)
+                                 renames={"OLDCO": "PLAINCO"})
     assert "OLDCO" not in closes.columns
     assert closes["PLAINCO"].notna().sum() == 20      # full spliced history
 
@@ -67,7 +65,7 @@ def test_rename_refuses_overlapping_series():
     long_df = make_long()                             # both trade all 20 days
     with pytest.raises(ValueError, match="overlap"):
         closes_from_long(long_df, adjust=False,
-                         renames={"SPLITCO": "PLAINCO"}, log=lambda *a: None)
+                         renames={"SPLITCO": "PLAINCO"})
 
 
 def test_volumes_from_long():
