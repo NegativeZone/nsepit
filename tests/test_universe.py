@@ -56,6 +56,23 @@ def test_etf_kept_when_equities_only_off():
     assert uni["FAKEETF"].any()
 
 
+def test_short_window_clamps_the_warmup_guard():
+    # a window shorter than min_periods used to raise out of pandas, which
+    # made every --adv-window below 20 unreachable from the CLI
+    long_df = make_long()
+    kw = dict(top_n=2, adv_floor=1e7, min_history=5)
+    for w in (3, 5, 19):                       # all below the default 20
+        got = liquidity_universe(long_df, adv_window=w, **kw)
+        # clamped to the window, so identical to asking for it explicitly
+        want = liquidity_universe(long_df, adv_window=w, min_periods=w, **kw)
+        pd.testing.assert_frame_equal(got, want)
+        assert got["LIQA"].any()                                 # not all-False
+    # a window at or above min_periods is left alone by the clamp
+    wide = liquidity_universe(long_df, adv_window=25, min_periods=20, **kw)
+    pd.testing.assert_frame_equal(
+        wide, liquidity_universe(long_df, adv_window=25, **kw))
+
+
 def test_summary_columns():
     long_df = make_long()
     uni = liquidity_universe(long_df, **KW)

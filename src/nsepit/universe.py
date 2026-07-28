@@ -39,6 +39,12 @@ def liquidity_universe(long_df, *, top_n=250, adv_window=63, adv_floor=5e7,
     year of history) define a "mid-cap and over" universe. They are universe
     definition choices, not tuned parameters; change them to taste.
 
+    ``min_periods`` is the warm-up guard on the trailing median: how many
+    observations the window needs before it reports anything. It is clamped
+    to ``adv_window``, so shortening the window below it means "need the
+    whole window" rather than an error. Clamping only ever tightens the
+    guard relative to the window, never loosens it.
+
     ``equities_only`` drops symbols whose latest ISIN does not start with
     "INE" (equity shares). Commodity ETFs trade in the EQ series under
     stock-like tickers, so ticker patterns alone cannot exclude them; the
@@ -52,7 +58,8 @@ def liquidity_universe(long_df, *, top_n=250, adv_window=63, adv_floor=5e7,
     close = big.pivot_table(index="date", columns="sym", values="close",
                             aggfunc="last", observed=True).sort_index()
 
-    adv = val.rolling(adv_window, min_periods=min_periods).median()
+    adv = val.rolling(adv_window,
+                      min_periods=min(min_periods, adv_window)).median()
     rank = adv.rank(axis=1, ascending=False)          # 1 = most liquid
     has_hist = close.notna().cumsum() >= min_history
     universe = (rank <= top_n) & (adv >= adv_floor) & has_hist
