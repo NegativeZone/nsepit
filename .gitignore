@@ -1,0 +1,14 @@
+# Never commit market data. NSE restricts redistribution; downloaded files
+# stay on your machine.
+data/
+*.csv.zip
+*.pkl
+
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+.DS_Store
